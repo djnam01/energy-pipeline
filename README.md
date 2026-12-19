@@ -5,7 +5,7 @@
 
 ![Market now](docs/images/dashboard_market.png)
 
-## In plain English
+## Outline
 
 Electricity prices in Australia change every five minutes and can swing from below zero to over $20,000 per megawatt-hour, but the raw data is published as a stream of messy files that are hard for anyone to use. I built an automated system that collects this data from the national market operator (AEMO), along with weather data, cleans it, checks it for errors, and stores it in a database. It is designed to update every 30 minutes without anyone touching it, and it currently holds three months of history across five regions (about 130,000 price readings per table). A public dashboard shows live prices, price spikes over time, and how weather affects demand. For example, Victorians use more electricity on both very cold and very hot days. Automated tests and 12 data-quality checks catch bad data before anyone sees it.
 
@@ -44,22 +44,7 @@ flowchart LR
 
 **Data flow.** `ingest.py` downloads files (paced, with backoff for transient errors) -> `parse.py` reads AEMO's `C/I/D` multi-table format by column name, not position -> `clean.py` types the values, converts times and keeps the latest revision of each interval -> `store.py` upserts into DuckDB (local/tests) or Postgres (production) behind one interface -> `quality.py` runs the checks and stores results, which the dashboard's health page reads.
 
-## Key decisions and trade-offs
-
-| Decision | Why | Cost / what I gave up |
-|---|---|---|
-| **GitHub Actions cron** instead of Airflow/Dagster | Free, nothing to host, easy to explain | Schedules are best-effort, with no retries or backfill UI |
-| **One interface, two databases** (DuckDB + Postgres) | Fast tests and local dev, real Postgres in production, CI runs the same tests on both | Two SQL dialects to keep compatible (`INSERT OR REPLACE` vs `ON CONFLICT`, type names) |
-| **Idempotent upserts on primary key** | Re-running or overlapping loads can never duplicate data | Slightly slower than plain inserts |
-| **Parse by column name** | AEMO adds and reorders columns between schema versions | Slightly slower than index-based parsing |
-| **Keep `intervention` in the key** | Intervention re-runs must never overwrite normal prices | One extra column in every query (dashboard uses `intervention = 0`) |
-| **NEM time stored as naive timestamps, plus `ts_utc`** | AEMO uses fixed UTC+10 with no daylight saving; one clear convention | Dashboard times differ from Melbourne clocks in summer |
-| **Capital-city weather per region** | One free API call covers all five regions | Approximation: a region's demand is not exactly its capital's weather |
-| **Read-only DB role for the app** | A public app should never hold owner credentials | One more thing to set up and re-grant when tables are added |
-| **Optional sign-in**; open mode counts anonymous sessions | Keeps the app usable without OAuth setup | Open mode counts sessions, not unique people |
-| **Streamlit Community Cloud** | Free and fast to build | Sleeps when idle, so the first visit is slow |
-
-## What real data taught me
+## Learnings
 
 These are things I assumed that the real data or real infrastructure contradicted.
 
@@ -109,7 +94,7 @@ pytest                         # tests (set TEST_PG_URL to also run the Postgres
 
 To use Postgres, set `DATABASE_URL` and pass `--db postgres`. Production setup notes: the read-only role is in `sql/dashboard_role.sql`; secrets go in GitHub Actions secrets and Streamlit's Secrets box (see `.streamlit/secrets.toml.example`).
 
-## Limitations and what I'd do next
+## Limitations
 
 - **Schedule reliability.** GitHub Actions cron is best-effort. A failed or skipped run shows up as rising "data age" on the health page, but there is no active alerting beyond GitHub's failure email. Next step: an external uptime/heartbeat check.
 - **Weather is one city per region**, so regional weather is approximate. Next step: a demand-weighted blend of several stations.
