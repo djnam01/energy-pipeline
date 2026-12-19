@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from datetime import datetime, timedelta
 
@@ -31,6 +32,7 @@ def _load(con, blob: bytes, source: str) -> None:
     np_, nd = store.upsert(con, "price_5min", p), store.upsert(con, "demand_5min", d)
     con.execute("INSERT INTO load_log (source, price_rows, demand_rows) VALUES (?, ?, ?)",
                 [source, np_, nd])
+    con.commit()
     print(f"loaded {source}: {np_} price rows, {nd} demand rows")
 
 
@@ -65,27 +67,33 @@ def load_weather(con, client, past_days: int = 92) -> None:
     n = store.upsert(con, "weather_hourly", df)
     con.execute("INSERT INTO load_log (source, price_rows, demand_rows) VALUES (?, ?, 0)",
                 ["open-meteo", n])
+    con.commit()
     print(f"loaded open-meteo: {n} weather rows")
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="energy")
-    ap.add_argument("--db", default="data/energy.duckdb")
+    ap.add_argument("--db", default="data/energy.duckdb",
+                    help="DuckDB path, or 'postgres' to use $DATABASE_URL")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("load-current")
     bf = sub.add_parser("backfill")
     bf.add_argument("--days", type=int, default=90)
     wx = sub.add_parser("load-weather")
     wx.add_argument("--past-days", type=int, default=92)
+    sub.add_parser("refresh", help="load-current + load-weather (3 days) + checks")
     sub.add_parser("check")
     args = ap.parse_args(argv)
 
-    import os
-    os.makedirs(os.path.dirname(args.db) or ".", exist_ok=True)
+    if not args.db.startswith(("postgres",)):
+        os.makedirs(os.path.dirname(args.db) or ".", exist_ok=True)
     con = store.connect(args.db)
     with httpx.Client(headers=ingest.HEADERS, follow_redirects=True) as client:
         if args.cmd == "load-current":
             load_current(con, client)
+        elif args.cmd == "refresh":
+            load_current(con, client)
+            load_weather(con, client, past_days=3)
         elif args.cmd == "load-weather":
             load_weather(con, client, args.past_days)
         elif args.cmd == "backfill":

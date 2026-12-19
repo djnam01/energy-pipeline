@@ -31,7 +31,7 @@ class Check:
     detail: str
 
 
-def _scalar(con, sql, *args):
+def _scalar(con, sql, *args):  # con: store.Db
     return con.execute(sql, list(args)).fetchall()[0][0]
 
 
@@ -64,7 +64,8 @@ def run_checks(con: duckdb.DuckDBPyConnection, now_nem: datetime | None = None,
     # Gaps: per region, expect one non-intervention row every 5 minutes.
     gaps = con.execute("""
         SELECT region, count(*) AS have,
-               datediff('minute', min(settlement_ts), max(settlement_ts)) / 5 + 1 AS expected
+               (extract(epoch FROM max(settlement_ts)) - extract(epoch FROM min(settlement_ts)))
+                 / 300 + 1 AS expected
         FROM price_5min WHERE intervention = 0 AND settlement_ts >= ? GROUP BY region
     """, [since]).fetchall()
     missing = {r: int(e - h) for r, h, e in gaps if e - h > 0}

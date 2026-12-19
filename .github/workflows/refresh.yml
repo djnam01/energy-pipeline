@@ -1,0 +1,32 @@
+name: Refresh data
+on:
+  schedule:
+    - cron: "*/30 * * * *"   # every 30 min; GitHub may delay scheduled runs
+  workflow_dispatch:
+    inputs:
+      backfill_days:
+        description: "Backfill N days of history from the AEMO archive first (0 = skip)"
+        default: "0"
+
+concurrency:
+  group: refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e .
+      - name: Backfill history (manual runs only)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.backfill_days != '0' }}
+        run: energy --db postgres backfill --days ${{ inputs.backfill_days }}
+      - name: Refresh (current dispatch files + weather + quality checks)
+        run: energy --db postgres refresh
