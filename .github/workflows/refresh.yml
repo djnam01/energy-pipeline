@@ -1,7 +1,7 @@
 name: Refresh data
 on:
   schedule:
-    - cron: "*/30 * * * *"   # every 30 min; GitHub may delay scheduled runs
+    - cron: "11,41 * * * *"   # every 30 min, off-peak minutes: GitHub drops/delays :00 and :30 runs
   workflow_dispatch:
     inputs:
       backfill_days:
