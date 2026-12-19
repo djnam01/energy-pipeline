@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 import httpx
 import polars as pl
 
-from . import clean, ingest, parse, quality, store
+from . import clean, ingest, parse, quality, store, weather
 from .quality import nem_now
 
 
@@ -60,6 +60,14 @@ def backfill(con, client, days: int) -> None:
             _load(con, ingest.get_bytes(client, url), url.rsplit("/", 1)[-1])
 
 
+def load_weather(con, client, past_days: int = 92) -> None:
+    df = weather.to_frame(weather.fetch(client, past_days), nem_now())
+    n = store.upsert(con, "weather_hourly", df)
+    con.execute("INSERT INTO load_log (source, price_rows, demand_rows) VALUES (?, ?, 0)",
+                ["open-meteo", n])
+    print(f"loaded open-meteo: {n} weather rows")
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="energy")
     ap.add_argument("--db", default="data/energy.duckdb")
@@ -67,6 +75,8 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("load-current")
     bf = sub.add_parser("backfill")
     bf.add_argument("--days", type=int, default=90)
+    wx = sub.add_parser("load-weather")
+    wx.add_argument("--past-days", type=int, default=92)
     sub.add_parser("check")
     args = ap.parse_args(argv)
 
@@ -76,6 +86,8 @@ def main(argv: list[str] | None = None) -> int:
     with httpx.Client(headers=ingest.HEADERS, follow_redirects=True) as client:
         if args.cmd == "load-current":
             load_current(con, client)
+        elif args.cmd == "load-weather":
+            load_weather(con, client, args.past_days)
         elif args.cmd == "backfill":
             backfill(con, client, args.days)
     checks = quality.run_checks(con)

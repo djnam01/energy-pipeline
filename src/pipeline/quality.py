@@ -81,10 +81,35 @@ def run_checks(con: duckdb.DuckDBPyConnection, now_nem: datetime | None = None,
         WHERE p.settlement_ts >= ? AND d.region IS NULL""", since)
     out.append(Check("price_demand_aligned", orphans == 0, "warn", f"{orphans} orphan price rows"))
 
+    out.extend(_weather_checks(con, now_nem, since))
+
     latest = _scalar(con, "SELECT max(settlement_ts) FROM price_5min")
     age = now_nem - latest
     out.append(Check("fresh", age <= FRESHNESS_LIMIT, "error",
                      f"latest interval {latest}, age {age}"))
+    return out
+
+
+TEMP_MIN, TEMP_MAX = -15.0, 55.0
+WEATHER_FRESHNESS = timedelta(hours=6)
+
+
+def _weather_checks(con, now_nem: datetime, since: datetime) -> list[Check]:
+    n = _scalar(con, "SELECT count(*) FROM weather_hourly WHERE settlement_ts >= ?", since)
+    if n == 0:
+        return [Check("weather_present", False, "warn", "no weather rows in window")]
+    out = [Check("weather_present", True, "warn", f"{n} rows")]
+    bad = _scalar(con, "SELECT count(*) FROM weather_hourly WHERE settlement_ts >= ? AND "
+                       "(temperature_c < ? OR temperature_c > ?)", since, TEMP_MIN, TEMP_MAX)
+    out.append(Check("temp_in_range", bad == 0, "error", f"{bad} rows outside range"))
+    regions = _scalar(con, "SELECT count(DISTINCT region) FROM weather_hourly "
+                           "WHERE settlement_ts >= ?", since)
+    out.append(Check("weather_all_regions", regions == len(REGIONS), "warn",
+                     f"{regions}/{len(REGIONS)} regions"))
+    latest = _scalar(con, "SELECT max(settlement_ts) FROM weather_hourly")
+    age = now_nem - latest
+    out.append(Check("weather_fresh", age <= WEATHER_FRESHNESS, "warn",
+                     f"latest {latest}, age {age}"))
     return out
 
 

@@ -106,6 +106,12 @@ def failed(checks):
 def test_quality_passes_on_good_data():
     con = mem()
     load_fixture(con)
+    wx = pl.DataFrame({"settlement_ts": [datetime(2026, 12, 19, 14)] * 5,
+                       "ts_utc": [datetime(2026, 12, 19, 4)] * 5,
+                       "region": ["NSW1", "QLD1", "SA1", "TAS1", "VIC1"],
+                       "temperature_c": [20.0] * 5, "apparent_temp_c": [20.0] * 5,
+                       "solar_radiation_wm2": [0.0] * 5, "wind_speed_kmh": [5.0] * 5})
+    store.upsert(con, "weather_hourly", wx)
     assert failed(quality.run_checks(con, now_nem=NOW)) == set()
 
 

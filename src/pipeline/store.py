@@ -16,6 +16,10 @@ CREATE TABLE IF NOT EXISTS demand_5min (
   demand_forecast_mw DOUBLE, net_interchange_mw DOUBLE, solar_mw DOUBLE, wind_mw DOUBLE,
   intermittent_gen_mw DOUBLE, last_changed TIMESTAMP,
   PRIMARY KEY (settlement_ts, region, intervention));
+CREATE TABLE IF NOT EXISTS weather_hourly (
+  settlement_ts TIMESTAMP NOT NULL, ts_utc TIMESTAMP NOT NULL, region VARCHAR NOT NULL,
+  temperature_c DOUBLE, apparent_temp_c DOUBLE, solar_radiation_wm2 DOUBLE,
+  wind_speed_kmh DOUBLE, PRIMARY KEY (settlement_ts, region));
 CREATE TABLE IF NOT EXISTS dq_results (
   run_ts TIMESTAMP, check_name VARCHAR, passed BOOLEAN, severity VARCHAR, detail VARCHAR);
 CREATE TABLE IF NOT EXISTS load_log (
