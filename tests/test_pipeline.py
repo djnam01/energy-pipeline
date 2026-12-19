@@ -181,3 +181,12 @@ def test_get_bytes_retries_5xx_but_not_404(httpx_mock, monkeypatch):
         with pytest.raises(httpx.HTTPStatusError):
             ingest.get_bytes(c, "https://x/b")
     assert len(httpx_mock.get_requests(url="https://x/b")) == 1  # no retry on 404
+
+
+def test_backfill_command_does_not_fail_on_stale_data(monkeypatch, tmp_path):
+    """Regression: backfill loads archive data that is ~2 days old; it must exit 0."""
+    from pipeline import cli
+
+    monkeypatch.setattr(cli, "backfill", lambda con, client, days: None)
+    assert cli.main(["--db", str(tmp_path / "t.duckdb"), "backfill", "--days", "1"]) == 0
+    assert cli.main(["--db", str(tmp_path / "t.duckdb"), "check"]) == 1  # empty DB still errors

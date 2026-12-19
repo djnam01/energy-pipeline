@@ -98,6 +98,10 @@ def main(argv: list[str] | None = None) -> int:
             load_weather(con, client, args.past_days)
         elif args.cmd == "backfill":
             backfill(con, client, args.days)
+    if args.cmd == "backfill":
+        # Archive data lags ~2 days, so freshness checks are meaningless here.
+        # `refresh` runs right after in the workflow and does the checking.
+        return 0
     checks = quality.run_checks(con)
     quality.persist(con, checks)
     for c in checks:
