@@ -1,3 +1,4 @@
+import re
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -142,3 +143,18 @@ def test_quality_detects_gap():
 def test_quality_empty_db_is_error():
     assert quality.has_errors(quality.run_checks(mem(), now_nem=NOW))
 
+
+
+def test_load_current_skips_file_that_rolled_off(httpx_mock):
+    import httpx
+
+    from pipeline import cli, ingest
+
+    listing = ('<A HREF="/x/PUBLIC_DISPATCHIS_202612191400_0000000000000001.zip">'
+               '<A HREF="/x/PUBLIC_DISPATCHIS_202612191405_0000000000000002.zip">')
+    httpx_mock.add_response(url=ingest.CURRENT, content=listing.encode())
+    httpx_mock.add_response(url=re.compile(r".*\.zip$"), status_code=404, is_reusable=True)
+    con = store.connect(":memory:")
+    with httpx.Client() as client:
+        cli.load_current(con, client)  # must not raise
+    assert con.execute("SELECT count(*) FROM price_5min").fetchall()[0][0] == 0

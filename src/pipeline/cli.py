@@ -42,7 +42,14 @@ def load_current(con, client) -> None:
     todo = {ts: u for ts, u in files.items() if ts > cutoff}
     print(f"{len(todo)}/{len(files)} current files to fetch")
     for url in todo.values():
-        _load(con, ingest.get_bytes(client, url), url.rsplit("/", 1)[-1])
+        try:
+            blob = ingest.get_bytes(client, url)
+        except httpx.HTTPStatusError as e:
+            if e.response.status_code == 404:  # rolled off the 2-day window since listing
+                print(f"skip (404, rolled off window): {url.rsplit('/', 1)[-1]}")
+                continue
+            raise
+        _load(con, blob, url.rsplit("/", 1)[-1])
 
 
 def backfill(con, client, days: int) -> None:
