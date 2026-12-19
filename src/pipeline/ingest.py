@@ -22,15 +22,17 @@ def get_bytes(client: httpx.Client, url: str, retries: int = 4) -> bytes:
     for attempt in range(retries + 1):
         try:
             r = client.get(url, timeout=60)
-            if r.status_code == 429 or r.status_code >= 500:
-                raise httpx.HTTPStatusError("retryable", request=r.request, response=r)
-            r.raise_for_status()
-            return r.content
-        except (httpx.TransportError, httpx.HTTPStatusError):
+        except httpx.TransportError:
             if attempt == retries:
                 raise
-            time.sleep(delay)
-            delay *= 2
+        else:
+            if r.status_code != 429 and r.status_code < 500:
+                r.raise_for_status()  # 4xx (e.g. 404) is permanent: raise, do not retry
+                return r.content
+            if attempt == retries:
+                r.raise_for_status()
+        time.sleep(delay)
+        delay *= 2
     raise AssertionError("unreachable")
 
 

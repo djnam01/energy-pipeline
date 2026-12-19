@@ -158,3 +158,20 @@ def test_load_current_skips_file_that_rolled_off(httpx_mock):
     with httpx.Client() as client:
         cli.load_current(con, client)  # must not raise
     assert con.execute("SELECT count(*) FROM price_5min").fetchall()[0][0] == 0
+
+
+def test_get_bytes_retries_5xx_but_not_404(httpx_mock, monkeypatch):
+    import httpx
+    import pytest
+
+    from pipeline import ingest
+
+    monkeypatch.setattr(ingest.time, "sleep", lambda s: None)
+    httpx_mock.add_response(url="https://x/a", status_code=503)
+    httpx_mock.add_response(url="https://x/a", content=b"ok")
+    httpx_mock.add_response(url="https://x/b", status_code=404)
+    with httpx.Client() as c:
+        assert ingest.get_bytes(c, "https://x/a") == b"ok"  # retried once
+        with pytest.raises(httpx.HTTPStatusError):
+            ingest.get_bytes(c, "https://x/b")
+    assert len(httpx_mock.get_requests(url="https://x/b")) == 1  # no retry on 404
