@@ -1,0 +1,27 @@
+[project]
+name = "energy-pipeline"
+version = "0.1.0"
+description = "NEM dispatch price and demand pipeline: ingest, clean, validate, store."
+requires-python = ">=3.11"
+dependencies = ["polars>=1.0", "duckdb>=1.0", "httpx>=0.27", "pyarrow>=15"]
+
+[project.optional-dependencies]
+dev = ["pytest", "ruff", "pytest-httpx"]
+
+[project.scripts]
+energy = "pipeline.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]

@@ -1,0 +1,82 @@
+"""energy CLI: `energy load-current`, `energy backfill --days 90`, `energy check`."""
+from __future__ import annotations
+
+import argparse
+import sys
+from datetime import datetime, timedelta
+
+import httpx
+import polars as pl
+
+from . import clean, ingest, parse, quality, store
+from .quality import nem_now
+
+
+def _process(blob: bytes) -> tuple[pl.DataFrame, pl.DataFrame]:
+    prices, demand = [], []
+    for text in parse.iter_csv_texts(blob):
+        t = parse.parse_tables(text)
+        prices.append(clean.clean_prices(t["PRICE"]))
+        demand.append(clean.clean_demand(t["REGIONSUM"]))
+    return (pl.concat(prices) if prices else pl.DataFrame(),
+            pl.concat(demand) if demand else pl.DataFrame())
+
+
+def _load(con, blob: bytes, source: str) -> None:
+    p, d = _process(blob)
+    # Daily archive zips hold 288 files; dedupe across files before upsert.
+    if not p.is_empty():
+        p = clean._dedupe(p)
+        d = clean._dedupe(d)
+    np_, nd = store.upsert(con, "price_5min", p), store.upsert(con, "demand_5min", d)
+    con.execute("INSERT INTO load_log (source, price_rows, demand_rows) VALUES (?, ?, ?)",
+                [source, np_, nd])
+    print(f"loaded {source}: {np_} price rows, {nd} demand rows")
+
+
+def load_current(con, client) -> None:
+    files = ingest.list_current(client)
+    last = store.max_ts(con)
+    # Re-fetch a 1h overlap so late revisions are picked up; upsert makes this safe.
+    cutoff = (last - timedelta(hours=1)) if last else datetime.min
+    todo = {ts: u for ts, u in files.items() if ts > cutoff}
+    print(f"{len(todo)}/{len(files)} current files to fetch")
+    for url in todo.values():
+        _load(con, ingest.get_bytes(client, url), url.rsplit("/", 1)[-1])
+
+
+def backfill(con, client, days: int) -> None:
+    archive = ingest.list_archive(client)
+    cutoff = (nem_now()).date() - timedelta(days=days)
+    for d, url in archive.items():
+        if d >= cutoff:
+            _load(con, ingest.get_bytes(client, url), url.rsplit("/", 1)[-1])
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="energy")
+    ap.add_argument("--db", default="data/energy.duckdb")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("load-current")
+    bf = sub.add_parser("backfill")
+    bf.add_argument("--days", type=int, default=90)
+    sub.add_parser("check")
+    args = ap.parse_args(argv)
+
+    import os
+    os.makedirs(os.path.dirname(args.db) or ".", exist_ok=True)
+    con = store.connect(args.db)
+    with httpx.Client(headers=ingest.HEADERS, follow_redirects=True) as client:
+        if args.cmd == "load-current":
+            load_current(con, client)
+        elif args.cmd == "backfill":
+            backfill(con, client, args.days)
+    checks = quality.run_checks(con)
+    quality.persist(con, checks)
+    for c in checks:
+        print(f"[{'PASS' if c.passed else c.severity.upper()}] {c.name}: {c.detail}")
+    return 1 if quality.has_errors(checks) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

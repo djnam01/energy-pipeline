@@ -1,0 +1,12 @@
+Metadata-Version: 2.4
+Name: energy-pipeline
+Version: 0.1.0
+Summary: NEM dispatch price and demand pipeline: ingest, clean, validate, store.
+Requires-Python: >=3.11
+Requires-Dist: polars>=1.0
+Requires-Dist: duckdb>=1.0
+Requires-Dist: httpx>=0.27
+Provides-Extra: dev
+Requires-Dist: pytest; extra == "dev"
+Requires-Dist: ruff; extra == "dev"
+Requires-Dist: pytest-httpx; extra == "dev"
