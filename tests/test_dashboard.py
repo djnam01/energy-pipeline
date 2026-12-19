@@ -185,3 +185,14 @@ def test_auth_gate_blocks_anonymous_visitors(app_db):
     assert not at.exception, at.exception
     assert [b.label for b in at.button] == ["Sign in with Google"]
     assert len(at.metric) == 0  # no market data leaked before login
+
+
+def test_open_mode_counts_one_anonymous_session_per_visit(app_db):
+    import data
+    from streamlit.testing.v1 import AppTest
+    at = AppTest.from_file(str(ROOT / "dashboard" / "app.py"), default_timeout=60)
+    at.run()
+    at.run()  # a rerun inside the same session must not log again
+    assert not at.exception, at.exception
+    rows = data.db().execute("SELECT user_hash FROM app_visits").fetchall()
+    assert len(rows) == 1 and rows[0][0].startswith("anon-")

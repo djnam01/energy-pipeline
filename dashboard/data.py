@@ -16,12 +16,15 @@ from pipeline import store
 
 
 def _target() -> str:
+    """DASHBOARD_DB (explicit override, used by tests) > secrets > DATABASE_URL > local file."""
+    if os.environ.get("DASHBOARD_DB"):
+        return os.environ["DASHBOARD_DB"]
     try:
         if "database_url" in st.secrets:
             return st.secrets["database_url"]
     except FileNotFoundError:  # no secrets file in local dev
         pass
-    return os.environ.get("DATABASE_URL") or os.environ.get("DASHBOARD_DB", "data/energy.duckdb")
+    return os.environ.get("DATABASE_URL") or "data/energy.duckdb"
 
 
 @st.cache_resource(ttl=600)
