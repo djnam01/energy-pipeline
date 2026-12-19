@@ -4,3 +4,4 @@ spike/list.txt
 __pycache__/
 *.duckdb
 .env
+*.egg-info/
