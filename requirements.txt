@@ -1,0 +1,2 @@
+# Used by Streamlit Community Cloud. Installs the pipeline package + dashboard extras.
+-e .[dashboard]

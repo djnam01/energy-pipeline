@@ -7,6 +7,7 @@ dependencies = ["polars>=1.0", "duckdb>=1.0", "httpx>=0.27", "pyarrow>=15", "psy
 
 [project.optional-dependencies]
 dev = ["pytest", "ruff", "pytest-httpx"]
+dashboard = ["streamlit>=1.42", "authlib>=1.3", "pandas>=2", "altair>=5"]
 
 [project.scripts]
 energy = "pipeline.cli:main"

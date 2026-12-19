@@ -5,3 +5,4 @@ __pycache__/
 *.duckdb
 .env
 *.egg-info/
+.streamlit/secrets.toml

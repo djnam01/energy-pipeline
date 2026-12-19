@@ -30,6 +30,11 @@ CREATE TABLE IF NOT EXISTS weather_hourly (
   wind_speed_kmh DOUBLE, PRIMARY KEY (settlement_ts, region));
 CREATE TABLE IF NOT EXISTS dq_results (
   run_ts TIMESTAMP, check_name VARCHAR, passed BOOLEAN, severity VARCHAR, detail VARCHAR);
+CREATE TABLE IF NOT EXISTS app_visits (
+  visited_at TIMESTAMP DEFAULT current_timestamp, user_hash VARCHAR NOT NULL);
+CREATE TABLE IF NOT EXISTS app_feedback (
+  created_at TIMESTAMP DEFAULT current_timestamp, user_hash VARCHAR, rating INTEGER,
+  comment VARCHAR);
 CREATE TABLE IF NOT EXISTS load_log (
   run_ts TIMESTAMP DEFAULT current_timestamp, source VARCHAR, price_rows INTEGER,
   demand_rows INTEGER);
@@ -72,9 +77,10 @@ class Db:
         self.con.close()
 
 
-def connect(target: str = "data/energy.duckdb") -> Db:
+def connect(target: str = "data/energy.duckdb", ensure_schema: bool = True) -> Db:
     """`target`: a DuckDB path / ':memory:', a postgres:// URL, or 'postgres' to read
-    the URL from $DATABASE_URL (keeps the secret off the command line and out of logs)."""
+    the URL from $DATABASE_URL (keeps the secret off the command line and out of logs).
+    ensure_schema=False skips CREATE TABLE (read-only roles lack that privilege)."""
     if target == "postgres":
         target = os.environ.get("DATABASE_URL", "")
         if not target:
@@ -84,11 +90,13 @@ def connect(target: str = "data/energy.duckdb") -> Db:
 
         con = psycopg.connect(target, connect_timeout=30)
         db = Db(con, "postgres")
-        con.execute(_pg_schema())
-        con.commit()
+        if ensure_schema:
+            con.execute(_pg_schema())
+            con.commit()
         return db
     db = Db(duckdb.connect(target), "duckdb")
-    db.con.execute(_TABLES)
+    if ensure_schema:
+        db.con.execute(_TABLES)
     return db
 
 
