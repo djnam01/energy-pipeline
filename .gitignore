@@ -1,0 +1,6 @@
+spike/*.zip
+spike/list.txt
+.venv/
+__pycache__/
+*.duckdb
+.env
