@@ -173,7 +173,9 @@ def test_get_bytes_retries_5xx_but_not_404(httpx_mock, monkeypatch):
     from pipeline import ingest
 
     monkeypatch.setattr(ingest.time, "sleep", lambda s: None)
+    monkeypatch.setattr(ingest, "MIN_GAP_S", 0)
     httpx_mock.add_response(url="https://x/a", status_code=503)
+    httpx_mock.add_response(url="https://x/a", status_code=403)  # NEMweb burst throttling
     httpx_mock.add_response(url="https://x/a", content=b"ok")
     httpx_mock.add_response(url="https://x/b", status_code=404)
     with httpx.Client() as c:

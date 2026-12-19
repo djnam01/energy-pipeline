@@ -23,17 +23,25 @@ def _process(blob: bytes) -> tuple[pl.DataFrame, pl.DataFrame]:
             pl.concat(demand) if demand else pl.DataFrame())
 
 
-def _load(con, blob: bytes, source: str) -> None:
-    p, d = _process(blob)
-    # Daily archive zips hold 288 files; dedupe across files before upsert.
-    if not p.is_empty():
-        p = clean._dedupe(p)
-        d = clean._dedupe(d)
+def _load_many(con, blobs: list[tuple[str, bytes]], source: str) -> None:
+    """Parse all blobs, dedupe across them, then ONE upsert per table.
+    Round trips to the database dominate runtime (esp. Neon from a distant runner),
+    so batching matters far more than parsing speed."""
+    prices, demand = [], []
+    for _name, blob in blobs:
+        p, d = _process(blob)
+        if not p.is_empty():
+            prices.append(p)
+            demand.append(d)
+    if not prices:
+        print(f"{source}: nothing to load")
+        return
+    p, d = clean._dedupe(pl.concat(prices)), clean._dedupe(pl.concat(demand))
     np_, nd = store.upsert(con, "price_5min", p), store.upsert(con, "demand_5min", d)
     con.execute("INSERT INTO load_log (source, price_rows, demand_rows) VALUES (?, ?, ?)",
                 [source, np_, nd])
     con.commit()
-    print(f"loaded {source}: {np_} price rows, {nd} demand rows")
+    print(f"loaded {source}: {len(blobs)} files, {np_} price rows, {nd} demand rows")
 
 
 def load_current(con, client) -> None:
@@ -43,15 +51,16 @@ def load_current(con, client) -> None:
     cutoff = (last - timedelta(hours=1)) if last else datetime.min
     todo = {ts: u for ts, u in files.items() if ts > cutoff}
     print(f"{len(todo)}/{len(files)} current files to fetch")
+    blobs = []
     for url in todo.values():
         try:
-            blob = ingest.get_bytes(client, url)
+            blobs.append((url, ingest.get_bytes(client, url)))
         except httpx.HTTPStatusError as e:
             if e.response.status_code == 404:  # rolled off the 2-day window since listing
                 print(f"skip (404, rolled off window): {url.rsplit('/', 1)[-1]}")
                 continue
             raise
-        _load(con, blob, url.rsplit("/", 1)[-1])
+    _load_many(con, blobs, "current")
 
 
 def backfill(con, client, days: int) -> None:
@@ -59,7 +68,7 @@ def backfill(con, client, days: int) -> None:
     cutoff = (nem_now()).date() - timedelta(days=days)
     for d, url in archive.items():
         if d >= cutoff:
-            _load(con, ingest.get_bytes(client, url), url.rsplit("/", 1)[-1])
+            _load_many(con, [(url, ingest.get_bytes(client, url))], url.rsplit("/", 1)[-1])
 
 
 def load_weather(con, client, past_days: int = 92) -> None:
