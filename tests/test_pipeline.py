@@ -192,3 +192,20 @@ def test_backfill_command_does_not_fail_on_stale_data(monkeypatch, tmp_path):
     monkeypatch.setattr(cli, "backfill", lambda con, client, days: None)
     assert cli.main(["--db", str(tmp_path / "t.duckdb"), "backfill", "--days", "1"]) == 0
     assert cli.main(["--db", str(tmp_path / "t.duckdb"), "check"]) == 1  # empty DB still errors
+
+
+def test_quality_allows_small_negative_demand_but_flags_corruption():
+    """Regression: SA demand legitimately dips below 0 (seen to -238 MW); that failed
+    the scheduled refresh for a week. Real negatives pass, absurd values still fail."""
+    con = mem()
+    load_fixture(con)
+    wx = pl.DataFrame({"settlement_ts": [datetime(2026, 12, 19, 14)] * 5,
+                       "ts_utc": [datetime(2026, 12, 19, 4)] * 5,
+                       "region": ["NSW1", "QLD1", "SA1", "TAS1", "VIC1"],
+                       "temperature_c": [20.0] * 5, "apparent_temp_c": [20.0] * 5,
+                       "solar_radiation_wm2": [0.0] * 5, "wind_speed_kmh": [5.0] * 5})
+    store.upsert(con, "weather_hourly", wx)
+    con.execute("UPDATE demand_5min SET total_demand_mw = -238 WHERE region = 'SA1'")
+    assert "demand_in_range" not in failed(quality.run_checks(con, now_nem=NOW))
+    con.execute("UPDATE demand_5min SET total_demand_mw = -5000 WHERE region = 'SA1'")
+    assert "demand_in_range" in failed(quality.run_checks(con, now_nem=NOW))

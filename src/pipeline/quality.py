@@ -19,7 +19,10 @@ def nem_now() -> datetime:
 REGIONS = {"NSW1", "QLD1", "SA1", "TAS1", "VIC1"}
 # Market price floor is -$1000/MWh; cap is ~$20k, so 30k flags corruption not spikes.
 RRP_MIN, RRP_MAX = -1000.0, 30000.0
-DEMAND_MIN, DEMAND_MAX = 0.0, 20000.0  # MW, per region
+# MW, per region. The floor is negative on purpose: AEMO's TOTALDEMAND (scheduled +
+# semi-scheduled demand) goes slightly negative in SA when non-scheduled solar exceeds
+# demand (observed down to -238 MW). -1000 still catches sign errors and corruption.
+DEMAND_MIN, DEMAND_MAX = -1000.0, 20000.0
 FRESHNESS_LIMIT = timedelta(minutes=45)
 
 
