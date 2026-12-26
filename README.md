@@ -44,6 +44,22 @@ flowchart LR
 
 **Data flow.** `ingest.py` downloads files (paced, with backoff for transient errors) -> `parse.py` reads AEMO's `C/I/D` multi-table format by column name, not position -> `clean.py` types the values, converts times and keeps the latest revision of each interval -> `store.py` upserts into DuckDB (local/tests) or Postgres (production) behind one interface -> `quality.py` runs the checks and stores results, which the dashboard's health page reads.
 
+## Design decisions
+
+| Decision | Why | Cost / what I gave up |
+|---|---|---|
+| **GitHub Actions cron** instead of Airflow/Dagster | Free, nothing to host, easy to explain | Schedules are best-effort: observed every ~3-10 hours, not the 30 minutes requested, with no retry or backfill UI |
+| **One interface, two databases** (DuckDB + Postgres) | Fast tests and local dev, real Postgres in production, CI runs the same tests on both | Two SQL dialects to keep compatible (`INSERT OR REPLACE` vs `ON CONFLICT`, type names) |
+| **Idempotent upserts on primary key** | Re-running or overlapping loads can never duplicate data, so catching up after a long gap is safe | Slightly slower than plain inserts |
+| **Parse by column name** | AEMO adds and reorders columns between schema versions | Slightly slower than index-based parsing |
+| **Keep `intervention` in the key** | Intervention re-runs must never overwrite normal prices | One extra column in every query (dashboard uses `intervention = 0`) |
+| **NEM time stored as naive timestamps, plus `ts_utc`** | AEMO uses fixed UTC+10 with no daylight saving; one clear convention | Dashboard times differ from Melbourne clocks in summer |
+| **Capital-city weather per region** | One free API call covers all five regions | Approximation: a region's demand is not exactly its capital's weather |
+| **Read-only DB role for the app** | A public app should never hold owner credentials | One more thing to set up and re-grant when tables are added |
+| **Optional sign-in**; open mode counts anonymous sessions | Keeps the app usable without OAuth setup | Open mode counts sessions, not unique people |
+| **Streamlit Community Cloud** | Free and fast to build | Sleeps when idle, so the first visit is slow |
+| **Quality checks that fail the run** | Bad data should stop the pipeline loudly, not reach the dashboard | A wrong assumption in a check (see Learnings 10) halts refreshes until fixed |
+
 ## Learnings
 
 These are things I assumed that the real data or real infrastructure contradicted.
