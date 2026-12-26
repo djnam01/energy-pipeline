@@ -7,7 +7,7 @@
 
 ## Outline
 
-Electricity prices in Australia change every five minutes and can swing from below zero to over $20,000 per megawatt-hour, but the raw data is published as a stream of messy files that are hard for anyone to use. I built an automated system that collects this data from the national market operator (AEMO), along with weather data, cleans it, checks it for errors, and stores it in a database. It is designed to update every 30 minutes without anyone touching it, and it currently holds three months of history across five regions (about 130,000 price readings per table). A public dashboard shows live prices, price spikes over time, and how weather affects demand. For example, Victorians use more electricity on both very cold and very hot days. Automated tests and 12 data-quality checks catch bad data before anyone sees it.
+Electricity prices in Australia change every five minutes and can swing from below zero to over $20,000 per megawatt-hour, but the raw data is published as a stream of messy files that are hard for anyone to use. I built an automated system that collects this data from the national market operator (AEMO), along with weather data, cleans it, checks it for errors, and stores it in a database. It refreshes itself automatically every few hours without anyone touching it, and it currently holds three months of history across five regions (about 130,000 price readings per table). A public dashboard shows live prices, price spikes over time, and how weather affects demand. For example, Victorians use more electricity on both very cold and very hot days. Automated tests and 12 data-quality checks catch bad data before anyone sees it.
 
 ## What it does
 
@@ -15,7 +15,7 @@ Electricity prices in Australia change every five minutes and can swing from bel
 - **Cleans** a multi-table CSV format with ~70-130 columns per table, blank fields, revisions and an intervention flag.
 - **Stores** everything in Postgres (Neon) using idempotent upserts, so any run can be repeated safely.
 - **Validates** every run with 12 data-quality checks (nulls, ranges, gaps, missing regions, freshness, join integrity).
-- **Refreshes** on a GitHub Actions schedule (every 30 minutes) and can backfill history from AEMO's archive.
+- **Refreshes** on a GitHub Actions schedule (requested every 30 minutes; in practice every ~3-10 hours on GitHub's free tier, see Learnings) and can backfill history from AEMO's archive.
 - **Serves** a Streamlit dashboard through a read-only database role, with optional Google sign-in and an in-app feedback form.
 
 | | |
@@ -29,7 +29,7 @@ Electricity prices in Australia change every five minutes and can swing from bel
 flowchart LR
     A[AEMO NEMweb<br/>5-min dispatch zips] --> P
     W[Open-Meteo<br/>hourly weather] --> P
-    subgraph GH[GitHub Actions - every 30 min]
+    subgraph GH[GitHub Actions - scheduled]
         P[fetch with pacing + retries] --> C[parse + clean<br/>Polars]
         C --> U[batched upsert]
         U --> Q[12 data-quality checks]
@@ -57,15 +57,17 @@ These are things I assumed that the real data or real infrastructure contradicte
 7. **A DuckDB result left unfinished blocked the next write.** Fixed by fully fetching results; found by running against real data, not the unit tests.
 8. **My own test run nearly polluted production.** Once a local secrets file existed, headless dashboard tests picked it up and wrote 3 rows into the live database. I removed the rows and added a test-suite guard that forces an in-memory database, so no test can reach a real one.
 9. **Fail closed on auth.** A test showed that a missing login state raised an error instead of showing the sign-in page. The app now treats "unknown" as "not signed in".
+10. **Demand can be negative.** South Australia's reported demand (`TOTALDEMAND`, scheduled plus semi-scheduled) dips below zero when non-scheduled solar exceeds demand, down to -238 MW in this data (492 intervals in 90 days). My range check assumed demand >= 0. It only looks at the trailing 7 days, so it passed for two months and then, on 25 December, started failing every scheduled refresh. The floor is now -1,000 MW, which keeps real negatives and still catches sign errors, with a regression test for both cases. Lesson: a check that fails on real market behaviour is a wrong assumption, not bad data, but only investigating the rows could show which.
+11. **GitHub's free scheduler is not a 30-minute clock.** I asked for every 30 minutes. Over 7 days it ran 30 times, with gaps from 2.9 to 10.1 hours (mean about 5.7). The first scheduled run took about 6 hours after the workflow went live, and moving off the busy `:00`/`:30` minutes did not change the cadence. I chose to accept and document this rather than add an external trigger: the data is public market data, each run catches up on the missing files, and the health page shows data age. Because each run backfills from the last stored interval, a long gap delays the dashboard but never creates a hole in the data.
 
 ## Quality and testing
 
-- **53 tests**: parser, cleaning rules, upsert idempotency, retry/backoff behaviour, each quality check on good and bad data, dashboard SQL, headless Streamlit pages, the auth gate, and regression tests for the bugs above. 48 run on DuckDB locally; the 5 Postgres variants run in CI against a Postgres 17 service container.
+- **54 tests**: parser, cleaning rules, upsert idempotency, retry/backoff behaviour, each quality check on good and bad data, dashboard SQL, headless Streamlit pages, the auth gate, and regression tests for the bugs above. 49 run on DuckDB locally; the 5 Postgres variants run in CI against a Postgres 17 service container.
 - **CI** runs `ruff` and `pytest` on every push and pull request.
 - **12 data-quality checks** run on every refresh: `non_empty`, `price_not_null`, `price_in_range`, `demand_in_range`, `no_interval_gaps`, `all_regions_present`, `price_demand_aligned`, `weather_present`, `temp_in_range`, `weather_all_regions`, `weather_fresh`, `fresh`. Error-level failures fail the workflow run, which triggers GitHub's failure notification.
 - **Least privilege:** the dashboard's database role can read the data tables and insert into two usage tables. I verified it cannot update, delete, drop, create tables, or read the usage tables back.
 
-## Numbers (as of 19 Dec 2026)
+## Numbers (as of 26 Dec 2026)
 
 | | |
 |---|---|
@@ -77,6 +79,7 @@ These are things I assumed that the real data or real infrastructure contradicte
 | Backfill (90 days, local) | ~2 minutes |
 | Refresh in Actions (20 files + weather) | ~1.5 minutes |
 | Dashboard query time on Neon | 0.04-0.1 s per query |
+| Scheduled refreshes, 19-26 Dec | 30 runs; gap between runs 2.9-10.1 h (mean ~5.7 h); 23 succeeded, 7 failed (6 from the demand-range assumption above, fixed 26 Dec; 1 on 21 Dec with an unknown cause) |
 
 ## Run it yourself
 
@@ -96,7 +99,7 @@ To use Postgres, set `DATABASE_URL` and pass `--db postgres`. Production setup n
 
 ## Limitations
 
-- **Schedule reliability.** GitHub Actions cron is best-effort. A failed or skipped run shows up as rising "data age" on the health page, but there is no active alerting beyond GitHub's failure email. Next step: an external uptime/heartbeat check.
+- **Freshness is hours, not minutes.** The free GitHub scheduler runs every ~3-10 hours (see Learnings 11), so the dashboard can be several hours behind the market; it is not a trading tool. Next step if near-real-time mattered: an external trigger (for example a free cron service calling the GitHub API) or a small always-on worker. There is also no active alerting beyond GitHub's failure email.
 - **Weather is one city per region**, so regional weather is approximate. Next step: a demand-weighted blend of several stations.
 - **Prices only use the final dispatch price.** AEMO also publishes pre-adjustment prices and forecasts, which would allow a "forecast vs actual" view.
 - **Storage growth.** Five-minute data for five regions grows steadily; the free Neon tier will need a retention or rollup policy (for example, keep 5-minute data for 12 months and daily summaries beyond).

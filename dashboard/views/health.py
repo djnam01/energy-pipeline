@@ -7,8 +7,10 @@ from data import cached
 
 def render():
     st.title("Pipeline health")
-    st.write("Data refreshes every 30 minutes from AEMO NEMweb and Open-Meteo via a GitHub "
-             "Actions schedule. Each run ends with automated data-quality checks.")
+    st.write("Data is pulled from AEMO NEMweb and Open-Meteo by a GitHub Actions schedule "
+             "(requested every 30 minutes; on the free tier it actually runs every few "
+             "hours, so data age below can reach several hours). Each run ends with "
+             "automated data-quality checks.")
     latest = cached("latest_ts")
     if latest is not None:
         age = (datetime.now(UTC).replace(tzinfo=None) + timedelta(hours=10)) - latest
